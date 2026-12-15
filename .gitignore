@@ -1,0 +1,13 @@
+# 編譯產物
+build/
+*.ll
+*.air
+*.metallib
+*.mod
+*.bin
+*.dSYM/
+qwen3/qwen3gpu
+tools/qmm_ab
+__pycache__/
+.DS_Store
+*.npz

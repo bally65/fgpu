@@ -1,0 +1,6 @@
+# chat.py、cmp_batch.py（只用來切字）；測過的版本：Python 3.12.15
+transformers==4.53.3
+numpy==2.5.1
+# 只有 check.py、speed_prefill.py、speed_mlx_gen.py、bench.sh 要和 MLX 比時才需要
+mlx==0.31.2
+mlx_lm==0.29.1
