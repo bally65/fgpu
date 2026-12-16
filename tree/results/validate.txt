@@ -1,0 +1,17 @@
+Fortran acceptance cases: 11264
+mx.metal.device_info is deprecated and will be removed in a future version. Use mx.device_info instead.
+mode 1 prefix 25 max_logits 0.0 max_KV 0.0
+mode 1 prefix 44 max_logits 0.0 max_KV 0.0
+mode 1 prefix 62 max_logits 0.0 max_KV 0.0
+mode 1 prefix 71 max_logits 0.0 max_KV 0.0
+mode 2 prefix 25 max_logits 0.0 max_KV 0.0
+mode 2 prefix 44 max_logits 0.0 max_KV 0.0
+mode 2 prefix 62 max_logits 0.0 max_KV 0.0
+mode 2 prefix 71 max_logits 0.0 max_KV 0.0
+mode 3 prefix 25 max_logits 0.0 max_KV 0.0
+mode 3 prefix 44 max_logits 0.0 max_KV 0.0
+mode 3 prefix 62 max_logits 0.0 max_KV 0.0
+mode 3 prefix 71 max_logits 0.0 max_KV 0.0
+3 {'passes': 39, 'forks': 39, 'rows': 195, 'main': 22, 'side': 3, 'double': 17, 'ane_first': 25, 'ane_second': 30, 'ane_hits': 17} MATCH 82
+6 {'passes': 39, 'forks': 39, 'rows': 195, 'main': 22, 'side': 3, 'double': 17, 'ane_first': 25, 'ane_second': 30, 'ane_hits': 17} MATCH 82
+4 {'passes': 43, 'forks': 15, 'rows': 129, 'main': 24, 'side': 0, 'double': 14, 'ane_first': 27, 'ane_second': 12, 'ane_hits': 17} MATCH 82

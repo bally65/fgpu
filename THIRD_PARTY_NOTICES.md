@@ -58,3 +58,14 @@ SOFTWARE.
 No model weights are included.
 
 - The Qwen3 engine reads MLX-format checkpoints (for example from the `mlx-community` organization on Hugging Face); those are distributed under their own licenses.
+
+## M5 experimental additions
+
+The k_verify and k_shared3/4/5 kernels are derived from k_qmv and retain the MLX notices above. The tokenizer follows the vocabulary, byte-level merges, Unicode split expression and single-turn template of the local Qwen3 checkpoints. The optional local tanh.mlmodelc contains a converted first-layer MLP from mlx-community/Qwen3-0.6B-4bit. The source patch excludes weights. Refer to the [model card](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) before distributing the converted model.
+
+## Parallel draft experiment
+
+The DFlash architecture and local converted projection are based on [z-lab/Qwen3-8B-DFlash-b16](https://huggingface.co/z-lab/Qwen3-8B-DFlash-b16/tree/9b41424b7109f9c5413454f481b09a82b85333f4), with MIT license noted on the model card. The split head is derived from the user's cached [Qwen3-0.6B-4bit](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) weights. No model weights are distributed in the source archive.
+
+## Tree decoder
+The two additional sibling kernels are specializations of the fgpu Qwen3 attention and rotary kernels described above. The local Core ML projection uses selected rows from mlx-community/Qwen3-0.6B-4bit. It is excluded from the source package. The target implementation uses operators from the installed MLX and mlx-lm libraries.

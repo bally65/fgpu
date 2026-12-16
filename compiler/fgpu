@@ -4,9 +4,10 @@
 #       FGPU_FAST=1 fgpu …        數學函式改用快速版
 #   1. flang：FORTRAN → LLVM IR
 #   2. f2air（FORTRAN 寫的）：LLVM IR → AIR 文字
-#   3. xcrun metal：AIR 文字 → AIR 位元碼
-#   4. xcrun metallib：打包成 GPU 程式庫
+#   3. run_metal metal：AIR 文字 → AIR 位元碼
+#   4. run_metal metallib：打包成 GPU 程式庫
 set -e
+run_metal() { if [[ -n "$METAL_BIN" ]]; then "$METAL_BIN/$1" "${@:2}"; else xcrun "$@"; fi; }
 src=$1; base=${src:r}; here=${0:A:h}
 mkdir -p $here/build                         # 翻譯器執行檔、模組檔、fgnax 快取都放這裡（不碰共用暫存目錄）
 f2air=$here/build/f2air_f
@@ -15,15 +16,15 @@ if [[ ! -x $f2air || $here/f2air.f90 -nt $f2air ]]; then
 fi
 flang -I $here -O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -fno-stack-arrays -S -emit-llvm $src -o $base.ll
 $f2air ${FGPU_FAST:+--fast} $base.ll $base.air.ll
-xcrun metal -c -x ir $base.air.ll -o $base.air
+run_metal metal -c -x ir $base.air.ll -o $base.air
 if grep -q '@fg_nax_' $base.air.ll; then     # 用到神經加速器：連結輔助函式庫 fgnax.metal（需 Metal 4）
-  key=$( { cat $here/fgnax.metal; xcrun metal --version } | md5 -q )   # 以內容＋編譯器版本命名：換了 fgnax.metal 或 Xcode 就重編
+  key=$( { cat $here/fgnax.metal; run_metal metal --version } | md5 -q )   # 以內容＋編譯器版本命名：換了 fgnax.metal 或 Xcode 就重編
   nax=$here/build/fgnax_$key.air
   if [[ ! -f $nax ]]; then
-    xcrun metal -std=metal4.0 -O2 -c $here/fgnax.metal -o $nax
+    run_metal metal -std=metal4.0 -O2 -c $here/fgnax.metal -o $nax
   fi
-  xcrun metallib $base.air $nax -o $base.metallib
+  run_metal metallib $base.air $nax -o $base.metallib
 else
-  xcrun metallib $base.air -o $base.metallib
+  run_metal metallib $base.air -o $base.metallib
 fi
 echo "fgpu：$src → $base.metallib"

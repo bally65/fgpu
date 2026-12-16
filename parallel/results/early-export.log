@@ -1,0 +1,11 @@
+
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]
+Running MIL default pipeline: 100%|██████████| 95/95 [00:00<00:00, 963.68 passes/s]
+
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]
+Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 28308.01 passes/s]
+ios18.conv MLNeuralEngineComputeDevice
+projection rel L2 0.00022983935

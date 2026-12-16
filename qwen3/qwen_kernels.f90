@@ -1686,3 +1686,776 @@ subroutine k_argmax(gid, logits, toks, dims) bind(C)
   end do
   if (jj == 0) toks(dims(1)) = merge(bi, 0, bi < n)
 end subroutine
+
+! Verification: two SIMD groups per token share the same eight weight rows.
+subroutine k_verify(gid, packed, scl, bia, xin, yout, dims) bind(C)
+  use iso_c_binding
+  implicit none
+  include 'fgpu.inc'
+  integer(c_int), value :: gid
+  integer(c_int) :: packed(0:*), scl(0:*), bia(0:*), dims(0:*)
+  real(c_float) :: xin(0:*), yout(0:*)
+  integer(c_int) :: t, n_in, nw, ngrp, lane, row0, kb, xb, ig, wi, sw, bw
+  integer(c_int) :: w0a, w0b, w1a, w1b, w2a, w2b, w3a, w3b
+  real(c_float) :: x00, x01, x02, x03, x04, x05, x06, x07, x08, x09, x10, x11, x12, x13, x14, x15
+  real(c_float) :: xsum, dot, acc0, acc1, acc2, acc3
+  n_in = dims(0); nw = n_in / 8; ngrp = n_in / 64
+  lane = fg_lane()
+  t = fg_sgid()/2
+  row0 = fg_tgid_x()*8 + mod(fg_sgid(),2)*4
+  acc0 = 0; acc1 = 0; acc2 = 0; acc3 = 0
+  do kb = 0, n_in - 1, 512
+     xb = kb + lane*16
+     x00 = xin(t*n_in + xb + 0)
+     x01 = xin(t*n_in + xb + 1)
+     x02 = xin(t*n_in + xb + 2)
+     x03 = xin(t*n_in + xb + 3)
+     x04 = xin(t*n_in + xb + 4)
+     x05 = xin(t*n_in + xb + 5)
+     x06 = xin(t*n_in + xb + 6)
+     x07 = xin(t*n_in + xb + 7)
+     x08 = xin(t*n_in + xb + 8)
+     x09 = xin(t*n_in + xb + 9)
+     x10 = xin(t*n_in + xb + 10)
+     x11 = xin(t*n_in + xb + 11)
+     x12 = xin(t*n_in + xb + 12)
+     x13 = xin(t*n_in + xb + 13)
+     x14 = xin(t*n_in + xb + 14)
+     x15 = xin(t*n_in + xb + 15)
+     xsum = x00 + x01 + x02 + x03 + x04 + x05 + x06 + x07 + x08 + x09 + x10 + x11 + x12 + x13 + x14 + x15
+     x01 = x01 / 16; x02 = x02 / 256; x03 = x03 / 4096
+     x05 = x05 / 16; x06 = x06 / 256; x07 = x07 / 4096
+     x09 = x09 / 16; x10 = x10 / 256; x11 = x11 / 4096
+     x13 = x13 / 16; x14 = x14 / 256; x15 = x15 / 4096
+     ig = xb / 64
+     wi = xb / 8
+     ! 4 列完全展開：先把 4 列的權重都讀進來，GPU 可以同時發出 8 個讀取
+     w0a = packed((row0 + 0)*nw + wi); w0b = packed((row0 + 0)*nw + wi + 1)
+     w1a = packed((row0 + 1)*nw + wi); w1b = packed((row0 + 1)*nw + wi + 1)
+     w2a = packed((row0 + 2)*nw + wi); w2b = packed((row0 + 2)*nw + wi + 1)
+     w3a = packed((row0 + 3)*nw + wi); w3b = packed((row0 + 3)*nw + wi + 1)
+     dot = x00*real(iand(iand(w0a, 65535), 15), c_float) + x01*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02*real(iand(iand(w0a, 65535), 3840), c_float) + x03*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04*real(iand(shiftr(w0a, 16), 15), c_float) + x05*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06*real(iand(shiftr(w0a, 16), 3840), c_float) + x07*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08*real(iand(iand(w0b, 65535), 15), c_float) + x09*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10*real(iand(iand(w0b, 65535), 3840), c_float) + x11*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12*real(iand(shiftr(w0b, 16), 15), c_float) + x13*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14*real(iand(shiftr(w0b, 16), 3840), c_float) + x15*real(iand(shiftr(w0b, 16), 61440), c_float)
+     sw = scl(((row0 + 0)*ngrp + ig)/2); bw = bia(((row0 + 0)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     acc0 = acc0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsum
+     dot = x00*real(iand(iand(w1a, 65535), 15), c_float) + x01*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02*real(iand(iand(w1a, 65535), 3840), c_float) + x03*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04*real(iand(shiftr(w1a, 16), 15), c_float) + x05*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06*real(iand(shiftr(w1a, 16), 3840), c_float) + x07*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08*real(iand(iand(w1b, 65535), 15), c_float) + x09*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10*real(iand(iand(w1b, 65535), 3840), c_float) + x11*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12*real(iand(shiftr(w1b, 16), 15), c_float) + x13*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14*real(iand(shiftr(w1b, 16), 3840), c_float) + x15*real(iand(shiftr(w1b, 16), 61440), c_float)
+     sw = scl(((row0 + 1)*ngrp + ig)/2); bw = bia(((row0 + 1)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     acc1 = acc1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsum
+     dot = x00*real(iand(iand(w2a, 65535), 15), c_float) + x01*real(iand(iand(w2a, 65535), 240), c_float) &
+           + x02*real(iand(iand(w2a, 65535), 3840), c_float) + x03*real(iand(iand(w2a, 65535), 61440), c_float) &
+         + x04*real(iand(shiftr(w2a, 16), 15), c_float) + x05*real(iand(shiftr(w2a, 16), 240), c_float) &
+           + x06*real(iand(shiftr(w2a, 16), 3840), c_float) + x07*real(iand(shiftr(w2a, 16), 61440), c_float) &
+         + x08*real(iand(iand(w2b, 65535), 15), c_float) + x09*real(iand(iand(w2b, 65535), 240), c_float) &
+           + x10*real(iand(iand(w2b, 65535), 3840), c_float) + x11*real(iand(iand(w2b, 65535), 61440), c_float) &
+         + x12*real(iand(shiftr(w2b, 16), 15), c_float) + x13*real(iand(shiftr(w2b, 16), 240), c_float) &
+           + x14*real(iand(shiftr(w2b, 16), 3840), c_float) + x15*real(iand(shiftr(w2b, 16), 61440), c_float)
+     sw = scl(((row0 + 2)*ngrp + ig)/2); bw = bia(((row0 + 2)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     acc2 = acc2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsum
+     dot = x00*real(iand(iand(w3a, 65535), 15), c_float) + x01*real(iand(iand(w3a, 65535), 240), c_float) &
+           + x02*real(iand(iand(w3a, 65535), 3840), c_float) + x03*real(iand(iand(w3a, 65535), 61440), c_float) &
+         + x04*real(iand(shiftr(w3a, 16), 15), c_float) + x05*real(iand(shiftr(w3a, 16), 240), c_float) &
+           + x06*real(iand(shiftr(w3a, 16), 3840), c_float) + x07*real(iand(shiftr(w3a, 16), 61440), c_float) &
+         + x08*real(iand(iand(w3b, 65535), 15), c_float) + x09*real(iand(iand(w3b, 65535), 240), c_float) &
+           + x10*real(iand(iand(w3b, 65535), 3840), c_float) + x11*real(iand(iand(w3b, 65535), 61440), c_float) &
+         + x12*real(iand(shiftr(w3b, 16), 15), c_float) + x13*real(iand(shiftr(w3b, 16), 240), c_float) &
+           + x14*real(iand(shiftr(w3b, 16), 3840), c_float) + x15*real(iand(shiftr(w3b, 16), 61440), c_float)
+     sw = scl(((row0 + 3)*ngrp + ig)/2); bw = bia(((row0 + 3)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     acc3 = acc3 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsum
+  end do
+  acc0 = fg_simd_sum(acc0); acc1 = fg_simd_sum(acc1); acc2 = fg_simd_sum(acc2); acc3 = fg_simd_sum(acc3)
+  if (lane == 0) then
+     yout(t*dims(1) + row0) = acc0; yout(t*dims(1) + row0 + 1) = acc1; yout(t*dims(1) + row0 + 2) = acc2; yout(t*dims(1) + row0 + 3) = acc3
+  end if
+end subroutine
+
+! BEGIN SHARED VERIFY
+subroutine k_shared3(gid, packed, scl, bia, xin, yout, dims) bind(C)
+  use iso_c_binding
+  implicit none
+  include 'fgpu.inc'
+  integer(c_int), value :: gid
+  integer(c_int) :: packed(0:*), scl(0:*), bia(0:*), dims(0:*)
+  real(c_float) :: xin(0:*), yout(0:*)
+  integer(c_int) :: n_in, nw, ngrp, lane, row0, kb, xb, ig, wi, sw, bw
+  integer(c_int) :: w0a, w0b, w1a, w1b, w2a, w2b, w3a, w3b
+  real(c_float) :: dot
+  real(c_float) :: x00t0, x01t0, x02t0, x03t0, x04t0, x05t0, x06t0, x07t0, x08t0, x09t0, x10t0, x11t0, x12t0, x13t0, x14t0, x15t0
+  real(c_float) :: xsumt0, acc0t0, acc1t0, acc2t0, acc3t0
+  real(c_float) :: x00t1, x01t1, x02t1, x03t1, x04t1, x05t1, x06t1, x07t1, x08t1, x09t1, x10t1, x11t1, x12t1, x13t1, x14t1, x15t1
+  real(c_float) :: xsumt1, acc0t1, acc1t1, acc2t1, acc3t1
+  real(c_float) :: x00t2, x01t2, x02t2, x03t2, x04t2, x05t2, x06t2, x07t2, x08t2, x09t2, x10t2, x11t2, x12t2, x13t2, x14t2, x15t2
+  real(c_float) :: xsumt2, acc0t2, acc1t2, acc2t2, acc3t2
+  n_in = dims(0); nw = n_in / 8; ngrp = n_in / 64
+  lane = fg_lane()
+  row0 = fg_tgid_x()*8 + fg_sgid()*2
+  acc0t0 = 0; acc1t0 = 0; acc2t0 = 0; acc3t0 = 0
+  acc0t1 = 0; acc1t1 = 0; acc2t1 = 0; acc3t1 = 0
+  acc0t2 = 0; acc1t2 = 0; acc2t2 = 0; acc3t2 = 0
+  do kb = 0, n_in - 1, 512
+     xb = kb + lane*16
+     ig = xb / 64
+     wi = xb / 8
+     x00t0 = xin(0*n_in + xb + 0)
+     x01t0 = xin(0*n_in + xb + 1)
+     x02t0 = xin(0*n_in + xb + 2)
+     x03t0 = xin(0*n_in + xb + 3)
+     x04t0 = xin(0*n_in + xb + 4)
+     x05t0 = xin(0*n_in + xb + 5)
+     x06t0 = xin(0*n_in + xb + 6)
+     x07t0 = xin(0*n_in + xb + 7)
+     x08t0 = xin(0*n_in + xb + 8)
+     x09t0 = xin(0*n_in + xb + 9)
+     x10t0 = xin(0*n_in + xb + 10)
+     x11t0 = xin(0*n_in + xb + 11)
+     x12t0 = xin(0*n_in + xb + 12)
+     x13t0 = xin(0*n_in + xb + 13)
+     x14t0 = xin(0*n_in + xb + 14)
+     x15t0 = xin(0*n_in + xb + 15)
+     xsumt0 = x00t0 + x01t0 + x02t0 + x03t0 + x04t0 + x05t0 + x06t0 + x07t0 + x08t0 + x09t0 + x10t0 + x11t0 + x12t0 + x13t0 + x14t0 + x15t0
+     x01t0 = x01t0 / 16; x02t0 = x02t0 / 256; x03t0 = x03t0 / 4096
+     x05t0 = x05t0 / 16; x06t0 = x06t0 / 256; x07t0 = x07t0 / 4096
+     x09t0 = x09t0 / 16; x10t0 = x10t0 / 256; x11t0 = x11t0 / 4096
+     x13t0 = x13t0 / 16; x14t0 = x14t0 / 256; x15t0 = x15t0 / 4096
+     x00t1 = xin(1*n_in + xb + 0)
+     x01t1 = xin(1*n_in + xb + 1)
+     x02t1 = xin(1*n_in + xb + 2)
+     x03t1 = xin(1*n_in + xb + 3)
+     x04t1 = xin(1*n_in + xb + 4)
+     x05t1 = xin(1*n_in + xb + 5)
+     x06t1 = xin(1*n_in + xb + 6)
+     x07t1 = xin(1*n_in + xb + 7)
+     x08t1 = xin(1*n_in + xb + 8)
+     x09t1 = xin(1*n_in + xb + 9)
+     x10t1 = xin(1*n_in + xb + 10)
+     x11t1 = xin(1*n_in + xb + 11)
+     x12t1 = xin(1*n_in + xb + 12)
+     x13t1 = xin(1*n_in + xb + 13)
+     x14t1 = xin(1*n_in + xb + 14)
+     x15t1 = xin(1*n_in + xb + 15)
+     xsumt1 = x00t1 + x01t1 + x02t1 + x03t1 + x04t1 + x05t1 + x06t1 + x07t1 + x08t1 + x09t1 + x10t1 + x11t1 + x12t1 + x13t1 + x14t1 + x15t1
+     x01t1 = x01t1 / 16; x02t1 = x02t1 / 256; x03t1 = x03t1 / 4096
+     x05t1 = x05t1 / 16; x06t1 = x06t1 / 256; x07t1 = x07t1 / 4096
+     x09t1 = x09t1 / 16; x10t1 = x10t1 / 256; x11t1 = x11t1 / 4096
+     x13t1 = x13t1 / 16; x14t1 = x14t1 / 256; x15t1 = x15t1 / 4096
+     x00t2 = xin(2*n_in + xb + 0)
+     x01t2 = xin(2*n_in + xb + 1)
+     x02t2 = xin(2*n_in + xb + 2)
+     x03t2 = xin(2*n_in + xb + 3)
+     x04t2 = xin(2*n_in + xb + 4)
+     x05t2 = xin(2*n_in + xb + 5)
+     x06t2 = xin(2*n_in + xb + 6)
+     x07t2 = xin(2*n_in + xb + 7)
+     x08t2 = xin(2*n_in + xb + 8)
+     x09t2 = xin(2*n_in + xb + 9)
+     x10t2 = xin(2*n_in + xb + 10)
+     x11t2 = xin(2*n_in + xb + 11)
+     x12t2 = xin(2*n_in + xb + 12)
+     x13t2 = xin(2*n_in + xb + 13)
+     x14t2 = xin(2*n_in + xb + 14)
+     x15t2 = xin(2*n_in + xb + 15)
+     xsumt2 = x00t2 + x01t2 + x02t2 + x03t2 + x04t2 + x05t2 + x06t2 + x07t2 + x08t2 + x09t2 + x10t2 + x11t2 + x12t2 + x13t2 + x14t2 + x15t2
+     x01t2 = x01t2 / 16; x02t2 = x02t2 / 256; x03t2 = x03t2 / 4096
+     x05t2 = x05t2 / 16; x06t2 = x06t2 / 256; x07t2 = x07t2 / 4096
+     x09t2 = x09t2 / 16; x10t2 = x10t2 / 256; x11t2 = x11t2 / 4096
+     x13t2 = x13t2 / 16; x14t2 = x14t2 / 256; x15t2 = x15t2 / 4096
+     w0a = packed((row0 + 0)*nw + wi); w0b = packed((row0 + 0)*nw + wi + 1)
+     sw = scl(((row0 + 0)*ngrp + ig)/2); bw = bia(((row0 + 0)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w0a, 65535), 15), c_float) + x01t0*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w0a, 65535), 3840), c_float) + x03t0*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w0a, 16), 15), c_float) + x05t0*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w0b, 65535), 15), c_float) + x09t0*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w0b, 65535), 3840), c_float) + x11t0*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w0b, 16), 15), c_float) + x13t0*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t0 = acc0t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w0a, 65535), 15), c_float) + x01t1*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w0a, 65535), 3840), c_float) + x03t1*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w0a, 16), 15), c_float) + x05t1*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w0b, 65535), 15), c_float) + x09t1*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w0b, 65535), 3840), c_float) + x11t1*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w0b, 16), 15), c_float) + x13t1*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t1 = acc0t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w0a, 65535), 15), c_float) + x01t2*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w0a, 65535), 3840), c_float) + x03t2*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w0a, 16), 15), c_float) + x05t2*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w0b, 65535), 15), c_float) + x09t2*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w0b, 65535), 3840), c_float) + x11t2*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w0b, 16), 15), c_float) + x13t2*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t2 = acc0t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+     w1a = packed((row0 + 1)*nw + wi); w1b = packed((row0 + 1)*nw + wi + 1)
+     sw = scl(((row0 + 1)*ngrp + ig)/2); bw = bia(((row0 + 1)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w1a, 65535), 15), c_float) + x01t0*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w1a, 65535), 3840), c_float) + x03t0*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w1a, 16), 15), c_float) + x05t0*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w1b, 65535), 15), c_float) + x09t0*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w1b, 65535), 3840), c_float) + x11t0*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w1b, 16), 15), c_float) + x13t0*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t0 = acc1t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w1a, 65535), 15), c_float) + x01t1*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w1a, 65535), 3840), c_float) + x03t1*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w1a, 16), 15), c_float) + x05t1*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w1b, 65535), 15), c_float) + x09t1*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w1b, 65535), 3840), c_float) + x11t1*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w1b, 16), 15), c_float) + x13t1*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t1 = acc1t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w1a, 65535), 15), c_float) + x01t2*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w1a, 65535), 3840), c_float) + x03t2*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w1a, 16), 15), c_float) + x05t2*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w1b, 65535), 15), c_float) + x09t2*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w1b, 65535), 3840), c_float) + x11t2*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w1b, 16), 15), c_float) + x13t2*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t2 = acc1t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+  end do
+  acc0t0 = fg_simd_sum(acc0t0)
+  acc1t0 = fg_simd_sum(acc1t0)
+  acc0t1 = fg_simd_sum(acc0t1)
+  acc1t1 = fg_simd_sum(acc1t1)
+  acc0t2 = fg_simd_sum(acc0t2)
+  acc1t2 = fg_simd_sum(acc1t2)
+  if (lane == 0) then
+    yout(0*dims(1)+row0+0) = acc0t0
+    yout(0*dims(1)+row0+1) = acc1t0
+    yout(1*dims(1)+row0+0) = acc0t1
+    yout(1*dims(1)+row0+1) = acc1t1
+    yout(2*dims(1)+row0+0) = acc0t2
+    yout(2*dims(1)+row0+1) = acc1t2
+  end if
+end subroutine
+subroutine k_shared4(gid, packed, scl, bia, xin, yout, dims) bind(C)
+  use iso_c_binding
+  implicit none
+  include 'fgpu.inc'
+  integer(c_int), value :: gid
+  integer(c_int) :: packed(0:*), scl(0:*), bia(0:*), dims(0:*)
+  real(c_float) :: xin(0:*), yout(0:*)
+  integer(c_int) :: n_in, nw, ngrp, lane, row0, kb, xb, ig, wi, sw, bw
+  integer(c_int) :: w0a, w0b, w1a, w1b, w2a, w2b, w3a, w3b
+  real(c_float) :: dot
+  real(c_float) :: x00t0, x01t0, x02t0, x03t0, x04t0, x05t0, x06t0, x07t0, x08t0, x09t0, x10t0, x11t0, x12t0, x13t0, x14t0, x15t0
+  real(c_float) :: xsumt0, acc0t0, acc1t0, acc2t0, acc3t0
+  real(c_float) :: x00t1, x01t1, x02t1, x03t1, x04t1, x05t1, x06t1, x07t1, x08t1, x09t1, x10t1, x11t1, x12t1, x13t1, x14t1, x15t1
+  real(c_float) :: xsumt1, acc0t1, acc1t1, acc2t1, acc3t1
+  real(c_float) :: x00t2, x01t2, x02t2, x03t2, x04t2, x05t2, x06t2, x07t2, x08t2, x09t2, x10t2, x11t2, x12t2, x13t2, x14t2, x15t2
+  real(c_float) :: xsumt2, acc0t2, acc1t2, acc2t2, acc3t2
+  real(c_float) :: x00t3, x01t3, x02t3, x03t3, x04t3, x05t3, x06t3, x07t3, x08t3, x09t3, x10t3, x11t3, x12t3, x13t3, x14t3, x15t3
+  real(c_float) :: xsumt3, acc0t3, acc1t3, acc2t3, acc3t3
+  n_in = dims(0); nw = n_in / 8; ngrp = n_in / 64
+  lane = fg_lane()
+  row0 = fg_tgid_x()*8 + fg_sgid()*2
+  acc0t0 = 0; acc1t0 = 0; acc2t0 = 0; acc3t0 = 0
+  acc0t1 = 0; acc1t1 = 0; acc2t1 = 0; acc3t1 = 0
+  acc0t2 = 0; acc1t2 = 0; acc2t2 = 0; acc3t2 = 0
+  acc0t3 = 0; acc1t3 = 0; acc2t3 = 0; acc3t3 = 0
+  do kb = 0, n_in - 1, 512
+     xb = kb + lane*16
+     ig = xb / 64
+     wi = xb / 8
+     x00t0 = xin(0*n_in + xb + 0)
+     x01t0 = xin(0*n_in + xb + 1)
+     x02t0 = xin(0*n_in + xb + 2)
+     x03t0 = xin(0*n_in + xb + 3)
+     x04t0 = xin(0*n_in + xb + 4)
+     x05t0 = xin(0*n_in + xb + 5)
+     x06t0 = xin(0*n_in + xb + 6)
+     x07t0 = xin(0*n_in + xb + 7)
+     x08t0 = xin(0*n_in + xb + 8)
+     x09t0 = xin(0*n_in + xb + 9)
+     x10t0 = xin(0*n_in + xb + 10)
+     x11t0 = xin(0*n_in + xb + 11)
+     x12t0 = xin(0*n_in + xb + 12)
+     x13t0 = xin(0*n_in + xb + 13)
+     x14t0 = xin(0*n_in + xb + 14)
+     x15t0 = xin(0*n_in + xb + 15)
+     xsumt0 = x00t0 + x01t0 + x02t0 + x03t0 + x04t0 + x05t0 + x06t0 + x07t0 + x08t0 + x09t0 + x10t0 + x11t0 + x12t0 + x13t0 + x14t0 + x15t0
+     x01t0 = x01t0 / 16; x02t0 = x02t0 / 256; x03t0 = x03t0 / 4096
+     x05t0 = x05t0 / 16; x06t0 = x06t0 / 256; x07t0 = x07t0 / 4096
+     x09t0 = x09t0 / 16; x10t0 = x10t0 / 256; x11t0 = x11t0 / 4096
+     x13t0 = x13t0 / 16; x14t0 = x14t0 / 256; x15t0 = x15t0 / 4096
+     x00t1 = xin(1*n_in + xb + 0)
+     x01t1 = xin(1*n_in + xb + 1)
+     x02t1 = xin(1*n_in + xb + 2)
+     x03t1 = xin(1*n_in + xb + 3)
+     x04t1 = xin(1*n_in + xb + 4)
+     x05t1 = xin(1*n_in + xb + 5)
+     x06t1 = xin(1*n_in + xb + 6)
+     x07t1 = xin(1*n_in + xb + 7)
+     x08t1 = xin(1*n_in + xb + 8)
+     x09t1 = xin(1*n_in + xb + 9)
+     x10t1 = xin(1*n_in + xb + 10)
+     x11t1 = xin(1*n_in + xb + 11)
+     x12t1 = xin(1*n_in + xb + 12)
+     x13t1 = xin(1*n_in + xb + 13)
+     x14t1 = xin(1*n_in + xb + 14)
+     x15t1 = xin(1*n_in + xb + 15)
+     xsumt1 = x00t1 + x01t1 + x02t1 + x03t1 + x04t1 + x05t1 + x06t1 + x07t1 + x08t1 + x09t1 + x10t1 + x11t1 + x12t1 + x13t1 + x14t1 + x15t1
+     x01t1 = x01t1 / 16; x02t1 = x02t1 / 256; x03t1 = x03t1 / 4096
+     x05t1 = x05t1 / 16; x06t1 = x06t1 / 256; x07t1 = x07t1 / 4096
+     x09t1 = x09t1 / 16; x10t1 = x10t1 / 256; x11t1 = x11t1 / 4096
+     x13t1 = x13t1 / 16; x14t1 = x14t1 / 256; x15t1 = x15t1 / 4096
+     x00t2 = xin(2*n_in + xb + 0)
+     x01t2 = xin(2*n_in + xb + 1)
+     x02t2 = xin(2*n_in + xb + 2)
+     x03t2 = xin(2*n_in + xb + 3)
+     x04t2 = xin(2*n_in + xb + 4)
+     x05t2 = xin(2*n_in + xb + 5)
+     x06t2 = xin(2*n_in + xb + 6)
+     x07t2 = xin(2*n_in + xb + 7)
+     x08t2 = xin(2*n_in + xb + 8)
+     x09t2 = xin(2*n_in + xb + 9)
+     x10t2 = xin(2*n_in + xb + 10)
+     x11t2 = xin(2*n_in + xb + 11)
+     x12t2 = xin(2*n_in + xb + 12)
+     x13t2 = xin(2*n_in + xb + 13)
+     x14t2 = xin(2*n_in + xb + 14)
+     x15t2 = xin(2*n_in + xb + 15)
+     xsumt2 = x00t2 + x01t2 + x02t2 + x03t2 + x04t2 + x05t2 + x06t2 + x07t2 + x08t2 + x09t2 + x10t2 + x11t2 + x12t2 + x13t2 + x14t2 + x15t2
+     x01t2 = x01t2 / 16; x02t2 = x02t2 / 256; x03t2 = x03t2 / 4096
+     x05t2 = x05t2 / 16; x06t2 = x06t2 / 256; x07t2 = x07t2 / 4096
+     x09t2 = x09t2 / 16; x10t2 = x10t2 / 256; x11t2 = x11t2 / 4096
+     x13t2 = x13t2 / 16; x14t2 = x14t2 / 256; x15t2 = x15t2 / 4096
+     x00t3 = xin(3*n_in + xb + 0)
+     x01t3 = xin(3*n_in + xb + 1)
+     x02t3 = xin(3*n_in + xb + 2)
+     x03t3 = xin(3*n_in + xb + 3)
+     x04t3 = xin(3*n_in + xb + 4)
+     x05t3 = xin(3*n_in + xb + 5)
+     x06t3 = xin(3*n_in + xb + 6)
+     x07t3 = xin(3*n_in + xb + 7)
+     x08t3 = xin(3*n_in + xb + 8)
+     x09t3 = xin(3*n_in + xb + 9)
+     x10t3 = xin(3*n_in + xb + 10)
+     x11t3 = xin(3*n_in + xb + 11)
+     x12t3 = xin(3*n_in + xb + 12)
+     x13t3 = xin(3*n_in + xb + 13)
+     x14t3 = xin(3*n_in + xb + 14)
+     x15t3 = xin(3*n_in + xb + 15)
+     xsumt3 = x00t3 + x01t3 + x02t3 + x03t3 + x04t3 + x05t3 + x06t3 + x07t3 + x08t3 + x09t3 + x10t3 + x11t3 + x12t3 + x13t3 + x14t3 + x15t3
+     x01t3 = x01t3 / 16; x02t3 = x02t3 / 256; x03t3 = x03t3 / 4096
+     x05t3 = x05t3 / 16; x06t3 = x06t3 / 256; x07t3 = x07t3 / 4096
+     x09t3 = x09t3 / 16; x10t3 = x10t3 / 256; x11t3 = x11t3 / 4096
+     x13t3 = x13t3 / 16; x14t3 = x14t3 / 256; x15t3 = x15t3 / 4096
+     w0a = packed((row0 + 0)*nw + wi); w0b = packed((row0 + 0)*nw + wi + 1)
+     sw = scl(((row0 + 0)*ngrp + ig)/2); bw = bia(((row0 + 0)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w0a, 65535), 15), c_float) + x01t0*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w0a, 65535), 3840), c_float) + x03t0*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w0a, 16), 15), c_float) + x05t0*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w0b, 65535), 15), c_float) + x09t0*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w0b, 65535), 3840), c_float) + x11t0*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w0b, 16), 15), c_float) + x13t0*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t0 = acc0t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w0a, 65535), 15), c_float) + x01t1*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w0a, 65535), 3840), c_float) + x03t1*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w0a, 16), 15), c_float) + x05t1*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w0b, 65535), 15), c_float) + x09t1*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w0b, 65535), 3840), c_float) + x11t1*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w0b, 16), 15), c_float) + x13t1*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t1 = acc0t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w0a, 65535), 15), c_float) + x01t2*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w0a, 65535), 3840), c_float) + x03t2*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w0a, 16), 15), c_float) + x05t2*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w0b, 65535), 15), c_float) + x09t2*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w0b, 65535), 3840), c_float) + x11t2*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w0b, 16), 15), c_float) + x13t2*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t2 = acc0t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+     dot = x00t3*real(iand(iand(w0a, 65535), 15), c_float) + x01t3*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t3*real(iand(iand(w0a, 65535), 3840), c_float) + x03t3*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t3*real(iand(shiftr(w0a, 16), 15), c_float) + x05t3*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t3*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t3*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t3*real(iand(iand(w0b, 65535), 15), c_float) + x09t3*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t3*real(iand(iand(w0b, 65535), 3840), c_float) + x11t3*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t3*real(iand(shiftr(w0b, 16), 15), c_float) + x13t3*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t3*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t3*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t3 = acc0t3 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt3
+     w1a = packed((row0 + 1)*nw + wi); w1b = packed((row0 + 1)*nw + wi + 1)
+     sw = scl(((row0 + 1)*ngrp + ig)/2); bw = bia(((row0 + 1)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w1a, 65535), 15), c_float) + x01t0*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w1a, 65535), 3840), c_float) + x03t0*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w1a, 16), 15), c_float) + x05t0*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w1b, 65535), 15), c_float) + x09t0*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w1b, 65535), 3840), c_float) + x11t0*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w1b, 16), 15), c_float) + x13t0*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t0 = acc1t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w1a, 65535), 15), c_float) + x01t1*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w1a, 65535), 3840), c_float) + x03t1*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w1a, 16), 15), c_float) + x05t1*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w1b, 65535), 15), c_float) + x09t1*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w1b, 65535), 3840), c_float) + x11t1*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w1b, 16), 15), c_float) + x13t1*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t1 = acc1t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w1a, 65535), 15), c_float) + x01t2*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w1a, 65535), 3840), c_float) + x03t2*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w1a, 16), 15), c_float) + x05t2*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w1b, 65535), 15), c_float) + x09t2*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w1b, 65535), 3840), c_float) + x11t2*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w1b, 16), 15), c_float) + x13t2*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t2 = acc1t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+     dot = x00t3*real(iand(iand(w1a, 65535), 15), c_float) + x01t3*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t3*real(iand(iand(w1a, 65535), 3840), c_float) + x03t3*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t3*real(iand(shiftr(w1a, 16), 15), c_float) + x05t3*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t3*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t3*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t3*real(iand(iand(w1b, 65535), 15), c_float) + x09t3*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t3*real(iand(iand(w1b, 65535), 3840), c_float) + x11t3*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t3*real(iand(shiftr(w1b, 16), 15), c_float) + x13t3*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t3*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t3*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t3 = acc1t3 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt3
+  end do
+  acc0t0 = fg_simd_sum(acc0t0)
+  acc1t0 = fg_simd_sum(acc1t0)
+  acc0t1 = fg_simd_sum(acc0t1)
+  acc1t1 = fg_simd_sum(acc1t1)
+  acc0t2 = fg_simd_sum(acc0t2)
+  acc1t2 = fg_simd_sum(acc1t2)
+  acc0t3 = fg_simd_sum(acc0t3)
+  acc1t3 = fg_simd_sum(acc1t3)
+  if (lane == 0) then
+    yout(0*dims(1)+row0+0) = acc0t0
+    yout(0*dims(1)+row0+1) = acc1t0
+    yout(1*dims(1)+row0+0) = acc0t1
+    yout(1*dims(1)+row0+1) = acc1t1
+    yout(2*dims(1)+row0+0) = acc0t2
+    yout(2*dims(1)+row0+1) = acc1t2
+    yout(3*dims(1)+row0+0) = acc0t3
+    yout(3*dims(1)+row0+1) = acc1t3
+  end if
+end subroutine
+subroutine k_shared5(gid, packed, scl, bia, xin, yout, dims) bind(C)
+  use iso_c_binding
+  implicit none
+  include 'fgpu.inc'
+  integer(c_int), value :: gid
+  integer(c_int) :: packed(0:*), scl(0:*), bia(0:*), dims(0:*)
+  real(c_float) :: xin(0:*), yout(0:*)
+  integer(c_int) :: n_in, nw, ngrp, lane, row0, kb, xb, ig, wi, sw, bw
+  integer(c_int) :: w0a, w0b, w1a, w1b, w2a, w2b, w3a, w3b
+  real(c_float) :: dot
+  real(c_float) :: x00t0, x01t0, x02t0, x03t0, x04t0, x05t0, x06t0, x07t0, x08t0, x09t0, x10t0, x11t0, x12t0, x13t0, x14t0, x15t0
+  real(c_float) :: xsumt0, acc0t0, acc1t0, acc2t0, acc3t0
+  real(c_float) :: x00t1, x01t1, x02t1, x03t1, x04t1, x05t1, x06t1, x07t1, x08t1, x09t1, x10t1, x11t1, x12t1, x13t1, x14t1, x15t1
+  real(c_float) :: xsumt1, acc0t1, acc1t1, acc2t1, acc3t1
+  real(c_float) :: x00t2, x01t2, x02t2, x03t2, x04t2, x05t2, x06t2, x07t2, x08t2, x09t2, x10t2, x11t2, x12t2, x13t2, x14t2, x15t2
+  real(c_float) :: xsumt2, acc0t2, acc1t2, acc2t2, acc3t2
+  real(c_float) :: x00t3, x01t3, x02t3, x03t3, x04t3, x05t3, x06t3, x07t3, x08t3, x09t3, x10t3, x11t3, x12t3, x13t3, x14t3, x15t3
+  real(c_float) :: xsumt3, acc0t3, acc1t3, acc2t3, acc3t3
+  real(c_float) :: x00t4, x01t4, x02t4, x03t4, x04t4, x05t4, x06t4, x07t4, x08t4, x09t4, x10t4, x11t4, x12t4, x13t4, x14t4, x15t4
+  real(c_float) :: xsumt4, acc0t4, acc1t4, acc2t4, acc3t4
+  n_in = dims(0); nw = n_in / 8; ngrp = n_in / 64
+  lane = fg_lane()
+  row0 = fg_tgid_x()*8 + fg_sgid()*2
+  acc0t0 = 0; acc1t0 = 0; acc2t0 = 0; acc3t0 = 0
+  acc0t1 = 0; acc1t1 = 0; acc2t1 = 0; acc3t1 = 0
+  acc0t2 = 0; acc1t2 = 0; acc2t2 = 0; acc3t2 = 0
+  acc0t3 = 0; acc1t3 = 0; acc2t3 = 0; acc3t3 = 0
+  acc0t4 = 0; acc1t4 = 0; acc2t4 = 0; acc3t4 = 0
+  do kb = 0, n_in - 1, 512
+     xb = kb + lane*16
+     ig = xb / 64
+     wi = xb / 8
+     x00t0 = xin(0*n_in + xb + 0)
+     x01t0 = xin(0*n_in + xb + 1)
+     x02t0 = xin(0*n_in + xb + 2)
+     x03t0 = xin(0*n_in + xb + 3)
+     x04t0 = xin(0*n_in + xb + 4)
+     x05t0 = xin(0*n_in + xb + 5)
+     x06t0 = xin(0*n_in + xb + 6)
+     x07t0 = xin(0*n_in + xb + 7)
+     x08t0 = xin(0*n_in + xb + 8)
+     x09t0 = xin(0*n_in + xb + 9)
+     x10t0 = xin(0*n_in + xb + 10)
+     x11t0 = xin(0*n_in + xb + 11)
+     x12t0 = xin(0*n_in + xb + 12)
+     x13t0 = xin(0*n_in + xb + 13)
+     x14t0 = xin(0*n_in + xb + 14)
+     x15t0 = xin(0*n_in + xb + 15)
+     xsumt0 = x00t0 + x01t0 + x02t0 + x03t0 + x04t0 + x05t0 + x06t0 + x07t0 + x08t0 + x09t0 + x10t0 + x11t0 + x12t0 + x13t0 + x14t0 + x15t0
+     x01t0 = x01t0 / 16; x02t0 = x02t0 / 256; x03t0 = x03t0 / 4096
+     x05t0 = x05t0 / 16; x06t0 = x06t0 / 256; x07t0 = x07t0 / 4096
+     x09t0 = x09t0 / 16; x10t0 = x10t0 / 256; x11t0 = x11t0 / 4096
+     x13t0 = x13t0 / 16; x14t0 = x14t0 / 256; x15t0 = x15t0 / 4096
+     x00t1 = xin(1*n_in + xb + 0)
+     x01t1 = xin(1*n_in + xb + 1)
+     x02t1 = xin(1*n_in + xb + 2)
+     x03t1 = xin(1*n_in + xb + 3)
+     x04t1 = xin(1*n_in + xb + 4)
+     x05t1 = xin(1*n_in + xb + 5)
+     x06t1 = xin(1*n_in + xb + 6)
+     x07t1 = xin(1*n_in + xb + 7)
+     x08t1 = xin(1*n_in + xb + 8)
+     x09t1 = xin(1*n_in + xb + 9)
+     x10t1 = xin(1*n_in + xb + 10)
+     x11t1 = xin(1*n_in + xb + 11)
+     x12t1 = xin(1*n_in + xb + 12)
+     x13t1 = xin(1*n_in + xb + 13)
+     x14t1 = xin(1*n_in + xb + 14)
+     x15t1 = xin(1*n_in + xb + 15)
+     xsumt1 = x00t1 + x01t1 + x02t1 + x03t1 + x04t1 + x05t1 + x06t1 + x07t1 + x08t1 + x09t1 + x10t1 + x11t1 + x12t1 + x13t1 + x14t1 + x15t1
+     x01t1 = x01t1 / 16; x02t1 = x02t1 / 256; x03t1 = x03t1 / 4096
+     x05t1 = x05t1 / 16; x06t1 = x06t1 / 256; x07t1 = x07t1 / 4096
+     x09t1 = x09t1 / 16; x10t1 = x10t1 / 256; x11t1 = x11t1 / 4096
+     x13t1 = x13t1 / 16; x14t1 = x14t1 / 256; x15t1 = x15t1 / 4096
+     x00t2 = xin(2*n_in + xb + 0)
+     x01t2 = xin(2*n_in + xb + 1)
+     x02t2 = xin(2*n_in + xb + 2)
+     x03t2 = xin(2*n_in + xb + 3)
+     x04t2 = xin(2*n_in + xb + 4)
+     x05t2 = xin(2*n_in + xb + 5)
+     x06t2 = xin(2*n_in + xb + 6)
+     x07t2 = xin(2*n_in + xb + 7)
+     x08t2 = xin(2*n_in + xb + 8)
+     x09t2 = xin(2*n_in + xb + 9)
+     x10t2 = xin(2*n_in + xb + 10)
+     x11t2 = xin(2*n_in + xb + 11)
+     x12t2 = xin(2*n_in + xb + 12)
+     x13t2 = xin(2*n_in + xb + 13)
+     x14t2 = xin(2*n_in + xb + 14)
+     x15t2 = xin(2*n_in + xb + 15)
+     xsumt2 = x00t2 + x01t2 + x02t2 + x03t2 + x04t2 + x05t2 + x06t2 + x07t2 + x08t2 + x09t2 + x10t2 + x11t2 + x12t2 + x13t2 + x14t2 + x15t2
+     x01t2 = x01t2 / 16; x02t2 = x02t2 / 256; x03t2 = x03t2 / 4096
+     x05t2 = x05t2 / 16; x06t2 = x06t2 / 256; x07t2 = x07t2 / 4096
+     x09t2 = x09t2 / 16; x10t2 = x10t2 / 256; x11t2 = x11t2 / 4096
+     x13t2 = x13t2 / 16; x14t2 = x14t2 / 256; x15t2 = x15t2 / 4096
+     x00t3 = xin(3*n_in + xb + 0)
+     x01t3 = xin(3*n_in + xb + 1)
+     x02t3 = xin(3*n_in + xb + 2)
+     x03t3 = xin(3*n_in + xb + 3)
+     x04t3 = xin(3*n_in + xb + 4)
+     x05t3 = xin(3*n_in + xb + 5)
+     x06t3 = xin(3*n_in + xb + 6)
+     x07t3 = xin(3*n_in + xb + 7)
+     x08t3 = xin(3*n_in + xb + 8)
+     x09t3 = xin(3*n_in + xb + 9)
+     x10t3 = xin(3*n_in + xb + 10)
+     x11t3 = xin(3*n_in + xb + 11)
+     x12t3 = xin(3*n_in + xb + 12)
+     x13t3 = xin(3*n_in + xb + 13)
+     x14t3 = xin(3*n_in + xb + 14)
+     x15t3 = xin(3*n_in + xb + 15)
+     xsumt3 = x00t3 + x01t3 + x02t3 + x03t3 + x04t3 + x05t3 + x06t3 + x07t3 + x08t3 + x09t3 + x10t3 + x11t3 + x12t3 + x13t3 + x14t3 + x15t3
+     x01t3 = x01t3 / 16; x02t3 = x02t3 / 256; x03t3 = x03t3 / 4096
+     x05t3 = x05t3 / 16; x06t3 = x06t3 / 256; x07t3 = x07t3 / 4096
+     x09t3 = x09t3 / 16; x10t3 = x10t3 / 256; x11t3 = x11t3 / 4096
+     x13t3 = x13t3 / 16; x14t3 = x14t3 / 256; x15t3 = x15t3 / 4096
+     x00t4 = xin(4*n_in + xb + 0)
+     x01t4 = xin(4*n_in + xb + 1)
+     x02t4 = xin(4*n_in + xb + 2)
+     x03t4 = xin(4*n_in + xb + 3)
+     x04t4 = xin(4*n_in + xb + 4)
+     x05t4 = xin(4*n_in + xb + 5)
+     x06t4 = xin(4*n_in + xb + 6)
+     x07t4 = xin(4*n_in + xb + 7)
+     x08t4 = xin(4*n_in + xb + 8)
+     x09t4 = xin(4*n_in + xb + 9)
+     x10t4 = xin(4*n_in + xb + 10)
+     x11t4 = xin(4*n_in + xb + 11)
+     x12t4 = xin(4*n_in + xb + 12)
+     x13t4 = xin(4*n_in + xb + 13)
+     x14t4 = xin(4*n_in + xb + 14)
+     x15t4 = xin(4*n_in + xb + 15)
+     xsumt4 = x00t4 + x01t4 + x02t4 + x03t4 + x04t4 + x05t4 + x06t4 + x07t4 + x08t4 + x09t4 + x10t4 + x11t4 + x12t4 + x13t4 + x14t4 + x15t4
+     x01t4 = x01t4 / 16; x02t4 = x02t4 / 256; x03t4 = x03t4 / 4096
+     x05t4 = x05t4 / 16; x06t4 = x06t4 / 256; x07t4 = x07t4 / 4096
+     x09t4 = x09t4 / 16; x10t4 = x10t4 / 256; x11t4 = x11t4 / 4096
+     x13t4 = x13t4 / 16; x14t4 = x14t4 / 256; x15t4 = x15t4 / 4096
+     w0a = packed((row0 + 0)*nw + wi); w0b = packed((row0 + 0)*nw + wi + 1)
+     sw = scl(((row0 + 0)*ngrp + ig)/2); bw = bia(((row0 + 0)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w0a, 65535), 15), c_float) + x01t0*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w0a, 65535), 3840), c_float) + x03t0*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w0a, 16), 15), c_float) + x05t0*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w0b, 65535), 15), c_float) + x09t0*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w0b, 65535), 3840), c_float) + x11t0*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w0b, 16), 15), c_float) + x13t0*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t0 = acc0t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w0a, 65535), 15), c_float) + x01t1*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w0a, 65535), 3840), c_float) + x03t1*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w0a, 16), 15), c_float) + x05t1*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w0b, 65535), 15), c_float) + x09t1*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w0b, 65535), 3840), c_float) + x11t1*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w0b, 16), 15), c_float) + x13t1*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t1 = acc0t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w0a, 65535), 15), c_float) + x01t2*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w0a, 65535), 3840), c_float) + x03t2*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w0a, 16), 15), c_float) + x05t2*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w0b, 65535), 15), c_float) + x09t2*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w0b, 65535), 3840), c_float) + x11t2*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w0b, 16), 15), c_float) + x13t2*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t2 = acc0t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+     dot = x00t3*real(iand(iand(w0a, 65535), 15), c_float) + x01t3*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t3*real(iand(iand(w0a, 65535), 3840), c_float) + x03t3*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t3*real(iand(shiftr(w0a, 16), 15), c_float) + x05t3*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t3*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t3*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t3*real(iand(iand(w0b, 65535), 15), c_float) + x09t3*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t3*real(iand(iand(w0b, 65535), 3840), c_float) + x11t3*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t3*real(iand(shiftr(w0b, 16), 15), c_float) + x13t3*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t3*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t3*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t3 = acc0t3 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt3
+     dot = x00t4*real(iand(iand(w0a, 65535), 15), c_float) + x01t4*real(iand(iand(w0a, 65535), 240), c_float) &
+           + x02t4*real(iand(iand(w0a, 65535), 3840), c_float) + x03t4*real(iand(iand(w0a, 65535), 61440), c_float) &
+         + x04t4*real(iand(shiftr(w0a, 16), 15), c_float) + x05t4*real(iand(shiftr(w0a, 16), 240), c_float) &
+           + x06t4*real(iand(shiftr(w0a, 16), 3840), c_float) + x07t4*real(iand(shiftr(w0a, 16), 61440), c_float) &
+         + x08t4*real(iand(iand(w0b, 65535), 15), c_float) + x09t4*real(iand(iand(w0b, 65535), 240), c_float) &
+           + x10t4*real(iand(iand(w0b, 65535), 3840), c_float) + x11t4*real(iand(iand(w0b, 65535), 61440), c_float) &
+         + x12t4*real(iand(shiftr(w0b, 16), 15), c_float) + x13t4*real(iand(shiftr(w0b, 16), 240), c_float) &
+           + x14t4*real(iand(shiftr(w0b, 16), 3840), c_float) + x15t4*real(iand(shiftr(w0b, 16), 61440), c_float)
+     acc0t4 = acc0t4 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt4
+     w1a = packed((row0 + 1)*nw + wi); w1b = packed((row0 + 1)*nw + wi + 1)
+     sw = scl(((row0 + 1)*ngrp + ig)/2); bw = bia(((row0 + 1)*ngrp + ig)/2)
+     if (mod(ig, 2) == 0) then
+        sw = shiftl(sw, 16); bw = shiftl(bw, 16)
+     else
+        sw = iand(sw, -65536); bw = iand(bw, -65536)
+     end if
+     dot = x00t0*real(iand(iand(w1a, 65535), 15), c_float) + x01t0*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t0*real(iand(iand(w1a, 65535), 3840), c_float) + x03t0*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t0*real(iand(shiftr(w1a, 16), 15), c_float) + x05t0*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t0*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t0*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t0*real(iand(iand(w1b, 65535), 15), c_float) + x09t0*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t0*real(iand(iand(w1b, 65535), 3840), c_float) + x11t0*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t0*real(iand(shiftr(w1b, 16), 15), c_float) + x13t0*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t0*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t0*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t0 = acc1t0 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt0
+     dot = x00t1*real(iand(iand(w1a, 65535), 15), c_float) + x01t1*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t1*real(iand(iand(w1a, 65535), 3840), c_float) + x03t1*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t1*real(iand(shiftr(w1a, 16), 15), c_float) + x05t1*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t1*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t1*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t1*real(iand(iand(w1b, 65535), 15), c_float) + x09t1*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t1*real(iand(iand(w1b, 65535), 3840), c_float) + x11t1*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t1*real(iand(shiftr(w1b, 16), 15), c_float) + x13t1*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t1*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t1*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t1 = acc1t1 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt1
+     dot = x00t2*real(iand(iand(w1a, 65535), 15), c_float) + x01t2*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t2*real(iand(iand(w1a, 65535), 3840), c_float) + x03t2*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t2*real(iand(shiftr(w1a, 16), 15), c_float) + x05t2*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t2*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t2*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t2*real(iand(iand(w1b, 65535), 15), c_float) + x09t2*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t2*real(iand(iand(w1b, 65535), 3840), c_float) + x11t2*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t2*real(iand(shiftr(w1b, 16), 15), c_float) + x13t2*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t2*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t2*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t2 = acc1t2 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt2
+     dot = x00t3*real(iand(iand(w1a, 65535), 15), c_float) + x01t3*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t3*real(iand(iand(w1a, 65535), 3840), c_float) + x03t3*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t3*real(iand(shiftr(w1a, 16), 15), c_float) + x05t3*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t3*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t3*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t3*real(iand(iand(w1b, 65535), 15), c_float) + x09t3*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t3*real(iand(iand(w1b, 65535), 3840), c_float) + x11t3*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t3*real(iand(shiftr(w1b, 16), 15), c_float) + x13t3*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t3*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t3*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t3 = acc1t3 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt3
+     dot = x00t4*real(iand(iand(w1a, 65535), 15), c_float) + x01t4*real(iand(iand(w1a, 65535), 240), c_float) &
+           + x02t4*real(iand(iand(w1a, 65535), 3840), c_float) + x03t4*real(iand(iand(w1a, 65535), 61440), c_float) &
+         + x04t4*real(iand(shiftr(w1a, 16), 15), c_float) + x05t4*real(iand(shiftr(w1a, 16), 240), c_float) &
+           + x06t4*real(iand(shiftr(w1a, 16), 3840), c_float) + x07t4*real(iand(shiftr(w1a, 16), 61440), c_float) &
+         + x08t4*real(iand(iand(w1b, 65535), 15), c_float) + x09t4*real(iand(iand(w1b, 65535), 240), c_float) &
+           + x10t4*real(iand(iand(w1b, 65535), 3840), c_float) + x11t4*real(iand(iand(w1b, 65535), 61440), c_float) &
+         + x12t4*real(iand(shiftr(w1b, 16), 15), c_float) + x13t4*real(iand(shiftr(w1b, 16), 240), c_float) &
+           + x14t4*real(iand(shiftr(w1b, 16), 3840), c_float) + x15t4*real(iand(shiftr(w1b, 16), 61440), c_float)
+     acc1t4 = acc1t4 + transfer(sw, 1.0_c_float)*dot + transfer(bw, 1.0_c_float)*xsumt4
+  end do
+  acc0t0 = fg_simd_sum(acc0t0)
+  acc1t0 = fg_simd_sum(acc1t0)
+  acc0t1 = fg_simd_sum(acc0t1)
+  acc1t1 = fg_simd_sum(acc1t1)
+  acc0t2 = fg_simd_sum(acc0t2)
+  acc1t2 = fg_simd_sum(acc1t2)
+  acc0t3 = fg_simd_sum(acc0t3)
+  acc1t3 = fg_simd_sum(acc1t3)
+  acc0t4 = fg_simd_sum(acc0t4)
+  acc1t4 = fg_simd_sum(acc1t4)
+  if (lane == 0) then
+    yout(0*dims(1)+row0+0) = acc0t0
+    yout(0*dims(1)+row0+1) = acc1t0
+    yout(1*dims(1)+row0+0) = acc0t1
+    yout(1*dims(1)+row0+1) = acc1t1
+    yout(2*dims(1)+row0+0) = acc0t2
+    yout(2*dims(1)+row0+1) = acc1t2
+    yout(3*dims(1)+row0+0) = acc0t3
+    yout(3*dims(1)+row0+1) = acc1t3
+    yout(4*dims(1)+row0+0) = acc0t4
+    yout(4*dims(1)+row0+1) = acc1t4
+  end if
+end subroutine

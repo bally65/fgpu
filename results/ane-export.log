@@ -1,0 +1,56 @@
+
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]
+Running MIL default pipeline: 100%|██████████| 95/95 [00:00<00:00, 1959.49 passes/s]
+
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]
+Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 10704.31 passes/s]
+input {
+  name: "x"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 1024
+      shape: 1
+      shape: 64
+      dataType: FLOAT16
+    }
+  }
+}
+output {
+  name: "result"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 1024
+      shape: 1
+      shape: 64
+      dataType: FLOAT16
+    }
+  }
+}
+metadata {
+  userDefined {
+    key: "com.github.apple.coremltools.version"
+    value: "9.0"
+  }
+  userDefined {
+    key: "com.github.apple.coremltools.source"
+    value: "milinternal"
+  }
+  userDefined {
+    key: "com.github.apple.coremltools.conversion_date"
+    value: "2026-12-16"
+  }
+}
+
+ios18.conv MLNeuralEngineComputeDevice
+ios18.conv MLNeuralEngineComputeDevice
+ios18.tanh MLNeuralEngineComputeDevice
+ios18.add MLNeuralEngineComputeDevice
+ios18.mul MLNeuralEngineComputeDevice
+ios18.mul MLNeuralEngineComputeDevice
+ios18.conv MLNeuralEngineComputeDevice
+relative L2 0.004530464 max abs 0.001346983

@@ -1,0 +1,7 @@
+#!/bin/zsh
+set -eu
+cd ${0:A:h}
+py=${PY:-../qwen3/.venv/bin/python}
+if [[ ! -x $py ]]; then py=python3; fi
+export HF_HUB_OFFLINE=1
+exec "$py" run.py "$@"

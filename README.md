@@ -10,6 +10,19 @@ As a full-size test, the repository includes a **Qwen3 inference engine whose ho
 >
 > Development note: the code and documents were written with extensive help from an AI coding assistant. All numbers were measured on the machine above.
 
+## M5 inference experiments
+
+[Build and run](M5.md) · [ANE and GPU scheduling](parallel/README.md) · [Tree verification](tree/README.md) · [Measurements](tree/results/report.md)
+
+The original single-model benchmark below is the baseline. The new experiments add native Fortran tokenization, a two-model decoder, prompt lookup and an optional MLX verifier. On six short prompts with three runs per prompt, the adaptive tree reached **1.37×** overall throughput versus MLX greedy generation on one M5. All 1,728 output tokens matched. None of the 18 trials reached 2×. The packed projection kernels are experimental and excluded from that result.
+
+From the repository root, with the two Qwen3 checkpoints already in the Hugging Face cache, try the native decoder with these commands.
+
+```zsh
+./qwen3/build_m5.sh
+./qwen3/run_m5 dual 'Explain why rainbows appear after rain.' 96 2
+```
+
 ## How it works
 
 ```

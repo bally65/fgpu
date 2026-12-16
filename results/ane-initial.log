@@ -1,0 +1,60 @@
+
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]
+Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 128.88 passes/s]
+Running MIL default pipeline: 100%|██████████| 95/95 [00:00<00:00, 232.90 passes/s]
+
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]
+Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 9020.01 passes/s]
+input {
+  name: "x"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 1024
+      shape: 1
+      shape: 64
+      dataType: FLOAT16
+    }
+  }
+}
+output {
+  name: "result"
+  type {
+    multiArrayType {
+      shape: 1
+      shape: 1024
+      shape: 1
+      shape: 64
+      dataType: FLOAT16
+    }
+  }
+}
+metadata {
+  userDefined {
+    key: "com.github.apple.coremltools.version"
+    value: "9.0"
+  }
+  userDefined {
+    key: "com.github.apple.coremltools.source"
+    value: "milinternal"
+  }
+  userDefined {
+    key: "com.github.apple.coremltools.conversion_date"
+    value: "2026-12-16"
+  }
+}
+
+ios18.conv MLNeuralEngineComputeDevice
+ios18.conv MLNeuralEngineComputeDevice
+ios18.silu MLNeuralEngineComputeDevice
+ios18.mul MLNeuralEngineComputeDevice
+ios18.conv MLNeuralEngineComputeDevice
+relative L2 0.03185625 max abs 0.01267533
+Traceback (most recent call last):
+  File "ane/export.py", line 56, in <module>
+    if not err<0.03: raise RuntimeError('numerical check failed')
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: numerical check failed

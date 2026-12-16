@@ -5,5 +5,7 @@ set -e
 cd ${0:A:h}
 ../compiler/fgpu qwen_kernels.f90
 mkdir -p build
-gfortran -O2 -J build ../compiler/objc_rt.f90 qwen3gpu.f90 -framework Metal -framework Foundation -o qwen3gpu
+source ./backend.zsh
+gfortran -O2 -J build "${backend[@]}" ../compiler/objc_rt.f90 tokenizer.f90 qwen3gpu.f90 -licucore -framework Metal -framework Foundation -o qwen3gpu
 echo "完成：./qwen3gpu（旁邊要有 qwen_kernels.metallib）"
+./build_dual.sh

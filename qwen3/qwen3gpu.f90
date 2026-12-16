@@ -117,6 +117,7 @@ end module
 
 module qwen_gpu
   use st_gpu
+  use core_adapter
   implicit none
   interface
      function objc_autoreleasePoolPush() bind(C, name='objc_autoreleasePoolPush')
@@ -155,6 +156,10 @@ module qwen_gpu
   type(c_ptr) :: b_lnf, b_x, b_xn, b_tmp, b_q, b_k, b_v, b_att, b_gate, b_up, b_logits, b_scratch, b_cos, b_sin, b_qh
   type(c_ptr) :: b_xnh, b_atth, b_gateh        ! 整批讀 prompt 的 half 版矩陣乘輸入
   real(c_float), pointer :: p_logits(:), p_cos(:), p_sin(:)
+  real(c_float), allocatable :: verify_scratch(:)
+  logical :: external_ffn=.false.
+  integer :: lanes = 1
+  type(c_ptr) :: pso_verify, shared(3:5)
   integer :: rope_pos = 0                ! 目前這段／這個字的起始位置（RoPE 表的列）
   ! 逐字生成管線化（預設；QG_NOPIPE=1 關掉）：下一個字由 GPU 的 k_argmax 寫進 b_toks，下一步的 k_embed 直接從那裡讀，
   ! CPU 不必等這一步做完、把 logits 拿回來挑字，就能先把下一步排好送出 → GPU 不會在兩步之間閒著
@@ -225,9 +230,14 @@ contains
   end function
 
   subroutine gpu_init(lib_path)
+    use ieee_exceptions, only: ieee_get_flag, ieee_set_flag, ieee_overflow
+    logical :: overflow_at_entry
     character(*), intent(in) :: lib_path
     type(c_ptr) :: url
     type(c_ptr), target :: err
+    ! Metal setup raises a host overflow flag before any model data exists.
+    ! Preserve the caller's flag, leaving inference diagnostics untouched.
+    call ieee_get_flag(ieee_overflow,overflow_at_entry)
     call objc_init()
     block
       interface
@@ -271,7 +281,8 @@ contains
     if (.not. c_associated(g_lib)) then
        print '(2A)', '載入 GPU 程式庫失敗：', cstring(msg(err, sel('localizedDescription'))); stop 1
     end if
-    pso_qmv = make_pso('k_qmv');           pso_embed = make_pso('k_embed')
+    shared(3)=make_pso('k_shared3'); shared(4)=make_pso('k_shared4'); shared(5)=make_pso('k_shared5')
+    pso_verify = make_pso('k_verify'); pso_qmv = make_pso('k_qmv');           pso_embed = make_pso('k_embed')
     pso_sqsum = make_pso('k_sqsum');       pso_rmsapply = make_pso('k_rmsapply'); pso_rope = make_pso('k_rope')
     pso_kvstore = make_pso('k_kvstore');   pso_add = make_pso('k_add');          pso_silu = make_pso('k_silu_mul')
     pso_scores = make_pso('k_scores');     pso_softmax = make_pso('k_softmax');  pso_attnout = make_pso('k_attnout')
@@ -283,12 +294,14 @@ contains
     pso_qmm3h = make_pso('k_qmm3h'); pso_attnnh = make_pso('k_attn_naxh'); pso_qk4 = make_pso('k_qk_prep4h'); pso_attnqh = make_pso('k_attn_naxqh'); call need_threads(pso_qk4, 'k_qk_prep4h', 128); call need_threads(pso_attnqh, 'k_attn_naxqh', 128); pso_argmax = make_pso('k_argmax'); call need_threads(pso_argmax, 'k_argmax', 1024); pso_rmsnorm1h = make_pso('k_rmsnorm1h')
     pso_qkpreph = make_pso('k_qk_preph'); pso_attn1h = make_pso('k_attn1h'); call need_threads(pso_attn1h, 'k_attn1h', 1024)
     pso_addnormh = make_pso('k_add_normh'); pso_siluh = make_pso('k_silu_mulh'); pso_glu = make_pso('k_qmm_gluh')
+    call need_threads(pso_verify, 'k_verify', 512)
     call need_threads(pso_glu, 'k_qmm_gluh', 128)
     call need_threads(pso_qmm3h, 'k_qmm3h', 128); call need_threads(pso_attnnh, 'k_attn_naxh', 128)
     call need_threads(pso_rmsnorm1h, 'k_rmsnorm1h', 1024); call need_threads(pso_addnormh, 'k_add_normh', 128)
     sel_setpso = sel('setComputePipelineState:'); sel_setbuf = sel('setBuffer:offset:atIndex:')
     sel_setbytes = sel('setBytes:length:atIndex:'); sel_dispatch = sel('dispatchThreads:threadsPerThreadgroup:')
     sel_dispatch_tg = sel('dispatchThreadgroups:threadsPerThreadgroup:')
+    call ieee_set_flag(ieee_overflow,overflow_at_entry)
   end subroutine
 
   ! ---- 排工作的小工具 ----
@@ -474,11 +487,21 @@ contains
     type(gq4), intent(in) :: gm
     type(c_ptr), intent(in) :: b_in, b_out
     if (skip_kind == 'matvec') return
-    call use_pso(pso_qmv)
+    if (lanes>=3 .and. lanes<=5) then
+       call use_pso(shared(lanes))
+    else if (lanes > 1) then
+       call use_pso(pso_verify)
+    else
+       call use_pso(pso_qmv)
+    end if
     call arg_buf(0, gm%bpk); call arg_buf(1, gm%bsc); call arg_buf(2, gm%bbi)
     call arg_buf(3, b_in); call arg_buf(4, b_out)
     call arg_ints(5, [integer(c_int) :: gm%n_in, gm%n_out])
-    call run_groups(gm%n_out/8, 64)
+    if (lanes>=3 .and. lanes<=5) then
+       call run_groups(gm%n_out/8,128)
+    else
+       call run_groups(gm%n_out/8,64*lanes)
+    end if
   end subroutine
 
   subroutine enc_addnorm(b_w, nrow, tohalf)       ! 每一列：b_x += b_tmp；b_xn = RMSNorm(b_x)·b_w（tohalf：改寫 half 的 b_xnh）
@@ -589,6 +612,23 @@ contains
        end if
        call enc_qmm(g_wo(il), bain, b_tmp, ntk)
        call enc_addnorm(b_lnpost(il), ntk, xh)
+       if (external_ffn .and. il==1 .and. xh .and. ntk<=64) then
+          block
+            integer(8) :: begin_t,end_t,freq
+            integer :: rc
+            call send(g_enc,sel('endEncoding')); call send(g_cmd,sel('commit'))
+            call send(g_cmd,sel('waitUntilCompleted'))
+            if (c_associated(msg(g_cmd,sel('error')))) error stop 'Metal before Core ML failed'
+            call system_clock(begin_t,freq)
+            rc=fg_predict(msg(bxin,sel('contents')),msg(b_tmp,sel('contents')),ntk)
+            if (rc/=0) error stop 'Core ML FFN failed'
+            call system_clock(end_t)
+            write(0,*) 'draft FFN Core ML positions, ms',ntk,1000d0*(end_t-begin_t)/freq
+            g_cmd=msg(g_queue,sel('commandBuffer'))
+            g_enc=msg(g_cmd,sel('computeCommandEncoder'))
+          end block
+          go to 100
+       end if
        if (xh .and. .not. noglu .and. skip_kind /= 'qmm') then   ! gate、up、SiLU 一次做完，直接寫 half 的 b_gateh
           if (mod(d_ff, 64) /= 0 .or. mod(d_model, 128) /= 0) error stop 'k_qmm_gluh 需要 d_ff 是 64、d_model 是 128 的倍數（係數兩兩打包，取高／低半只看第幾組的奇偶）'
           call use_pso(pso_glu)
@@ -714,7 +754,8 @@ contains
     b_gate = new_buf(4_8*d_ff*chunk); b_up = new_buf(4_8*d_ff*chunk)
     b_xnh = new_buf(2_8*d_model*chunk); b_atth = new_buf(2_8*nq*chunk); b_gateh = new_buf(2_8*d_ff*chunk)
     b_part = new_buf(4_8*max(d_model, nq)/64)
-    b_logits = new_buf(4_8*n_vocab); b_scratch = new_buf(4_8*n_head*max_tok)
+    allocate(verify_scratch(n_vocab))
+    b_logits = new_buf(4_8*n_vocab*8); b_scratch = new_buf(4_8*n_head*max_tok)
     b_toks = new_buf(4_8*(max_tok + 2))           ! 第 s 格＝生成的第 s+1 個字（管線化時由 GPU 寫）
     call c_f_pointer(msg(b_toks, sel('contents')), p_toks, [max_tok + 2]); p_toks = 0
     b_cos = new_buf(4_8*(head_dim/2)*(max_tok + chunk)); b_sin = new_buf(4_8*(head_dim/2)*(max_tok + chunk))   ! 每個位置一列，載入時一次算好
@@ -739,7 +780,7 @@ contains
     integer, intent(in) :: tok_id, pos
     logical, intent(in) :: want_logits
     real(c_float), intent(out) :: logits(:)
-    integer :: il
+    integer :: il, row
     integer(c_int) :: adims(5)
     type(c_ptr) :: pool, cerr
 
@@ -760,7 +801,7 @@ contains
        call arg_int(4, tok_id)
     end if
     call arg_ints(5, [integer(c_int) :: d_model, n_vocab])
-    call run_grid(d_model)
+    call run_grid(lanes*d_model)
 
     if (unfused) then
     do il = 1, n_layer
@@ -793,7 +834,7 @@ contains
        call enc_rmsnorm(b_x, b_lnpost(il), b_xn, 1, d_model)
        call enc_matvec(g_wgate(il), b_xn, b_gate)
        call enc_matvec(g_wup(il), b_xn, b_up)
-       call use_pso(pso_silu); call arg_buf(0, b_gate); call arg_buf(1, b_up); call run_grid(d_ff)
+       call use_pso(pso_silu); call arg_buf(0, b_gate); call arg_buf(1, b_up); call run_grid(lanes*d_ff)
        call enc_matvec(g_wdown(il), b_gate, b_tmp)
        call enc_add(b_x, b_tmp, d_model)
     end do
@@ -810,7 +851,7 @@ contains
        call use_pso(pso_rmsnorm1)
        call arg_buf(0, b_x); call arg_buf(1, b_lnin(1)); call arg_buf(2, b_xn)
        call arg_ints(3, [integer(c_int) :: d_model]); call arg_real(4, rms_eps)
-       call run_groups(1, 1024)
+       call run_groups(lanes, 1024)
        do il = 1, n_layer
           ! ---- 注意力 ----
           call enc_matvec(g_wq(il), b_xn, b_q)
@@ -829,9 +870,9 @@ contains
           call arg_ints(9, [integer(c_int) :: head_dim, n_head, n_kv, pos, 0]); call arg_real(10, rms_eps)
           if (xh .and. .not. oldqk) then
              call arg_buf(11, b_qh)                         ! 逐字注意力讀 float 的 b_q（qhalf=0），qh 不會被寫
-             call run_groups((n_head + n_kv + 3)/4, 128)
+             call run_groups2((n_head + n_kv + 3)/4, lanes, 128)
           else
-             call run_groups(n_head + n_kv, head_dim)
+             call run_groups2(n_head + n_kv, lanes, head_dim)
           end if
           if (xh) then
              call use_pso(pso_attn1h)
@@ -840,18 +881,18 @@ contains
           end if
           call arg_buf(0, b_q); call arg_buf(1, b_kc(il)); call arg_buf(2, b_vc(il)); call arg_buf(3, b_att)
           call arg_ints(4, [integer(c_int) :: head_dim, n_head, n_kv, pos + 1])
-          call run_groups(n_head, 1024)
+          call run_groups2(n_head, lanes, 1024)
           call enc_matvec(g_wo(il), b_att, b_tmp)
-          call enc_addnorm(b_lnpost(il))
+          call enc_addnorm(b_lnpost(il), lanes)
           ! ---- SwiGLU 前饋層 ----
           call enc_matvec(g_wgate(il), b_xn, b_gate)
           call enc_matvec(g_wup(il), b_xn, b_up)
-          call use_pso(pso_silu); call arg_buf(0, b_gate); call arg_buf(1, b_up); call run_grid(d_ff)
+          call use_pso(pso_silu); call arg_buf(0, b_gate); call arg_buf(1, b_up); call run_grid(lanes*d_ff)
           call enc_matvec(g_wdown(il), b_gate, b_tmp)
           if (il < n_layer) then
-             call enc_addnorm(b_lnin(il + 1))           ! 殘差相加，順便做下一層的輸入正規化
+             call enc_addnorm(b_lnin(il + 1), lanes)           ! 殘差相加，順便做下一層的輸入正規化
           else if (want_logits) then
-             call enc_addnorm(b_lnf)                    ! 最後一層：順便做最終正規化
+             call enc_addnorm(b_lnf, lanes)                    ! 最後一層：順便做最終正規化
           end if
        end do
        if (want_logits) then
@@ -865,9 +906,13 @@ contains
 
     if (amax_slot >= 0) then
        if (.not. want_logits) error stop 'forward：要 argmax 就要算 logits'
-       call use_pso(pso_argmax)
-       call arg_buf(0, b_logits); call arg_buf(1, b_toks); call arg_ints(2, [integer(c_int) :: n_vocab, amax_slot])
-       call run_groups(1, 1024)
+       do row = 0, lanes - 1
+          call use_pso(pso_argmax)
+          call arg_buf_off(0, b_logits, 4_8*n_vocab*row)
+          call arg_buf(1, b_toks)
+          call arg_ints(2, [integer(c_int) :: n_vocab, amax_slot+row])
+          call run_groups(1, 1024)
+       end do
     end if
     call send(g_enc, sel('endEncoding'))
     call system_clock(tc1)
@@ -892,7 +937,7 @@ contains
     if (c_associated(cerr)) then
        print '(2A)', 'GPU 執行失敗：', cstring(msg(cerr, sel('localizedDescription'))); stop 1
     end if
-    if (want_logits) logits = p_logits
+    if (want_logits .and. amax_slot<0) logits = p_logits
     call objc_autoreleasePoolPop(pool)
   end subroutine
 
@@ -919,14 +964,43 @@ contains
     end if
     call send(cmd, sel('release'))
   end subroutine
+  ! Position is the number of committed KV rows. Rejected suffixes are
+  ! overwritten on the next call and never visible to causal attention.
+  subroutine prefill(ids, first, tok)
+    integer, intent(in) :: ids(:), first
+    integer, intent(out) :: tok
+    integer :: i, last
+    if (any(ids<0) .or. any(ids>=n_vocab)) error stop 'token out of range'
+    do i=1,size(ids),chunk
+       last=min(size(ids),i+chunk-1)
+       call forward_batch(ids(i:last),first+i-1,last==size(ids),verify_scratch)
+    end do
+    tok=maxloc(verify_scratch,1)-1
+  end subroutine
+
+  subroutine verify(ids, first, preds)
+    integer, intent(in) :: ids(:), first
+    integer, intent(out) :: preds(:)
+    lanes=size(ids)
+    if (lanes<1 .or. lanes>8 .or. first+lanes>max_tok) error stop 'invalid width'
+    if (any(ids<0) .or. any(ids>=n_vocab)) error stop 'bad candidate'
+    p_toks(1:lanes)=ids
+    tok_slot=0; amax_slot=0
+    call forward(0,first,.true.,verify_scratch)
+    preds(1:lanes)=p_toks(1:lanes)
+    tok_slot=-1; amax_slot=-1; lanes=1
+  end subroutine
+
 end module
 
 program qwen3gpu
+  use tokenizer
   use qwen_gpu
   implicit none
   character(512) :: model_dir, arg, logit_file, exe_path
   integer :: max_new, n_prompt, igen, n_gen, next_tok, pos, lu, slash, islot
   type(c_ptr) :: cur, nxt
+  character(:),allocatable :: text_prompt
   logical :: done
   integer, allocatable :: prompt(:)
   real(c_float), allocatable :: logits(:)
@@ -938,6 +1012,33 @@ program qwen3gpu
   call get_command_argument(2, arg); read(arg, *) max_new
   logit_file = ''
   if (command_argument_count() >= 3) call get_command_argument(3, logit_file)
+  if (logit_file == '--worker' .or. logit_file == '--lookup') then
+     call gpu_init(exe_path(1:slash) // 'qwen_kernels.metallib')
+     if (unfused .or. len_trim(skip_kind)>0) error stop 'unsupported diagnostic mode'
+     if (logit_file == '--worker') then
+        call load_model(trim(model_dir), max_new)
+        allocate(logits(n_vocab))
+        call warmup()
+        call worker()
+     else
+        if (command_argument_count()==4) then
+           call get_command_argument(4,length=n_prompt)
+           allocate(character(n_prompt)::text_prompt)
+           call get_command_argument(4,text_prompt)
+           call load_bpe(trim(model_dir))
+           call encode_chat(text_prompt,prompt)
+           n_prompt=size(prompt)
+        else
+           read(*,*) n_prompt
+           allocate(prompt(n_prompt)); read(*,*) prompt
+        end if
+        call load_model(trim(model_dir), n_prompt+max_new)
+        allocate(logits(n_vocab))
+        call warmup()
+        call lookup()
+     end if
+     stop
+  end if
   read(*, *) n_prompt
   allocate(prompt(n_prompt)); read(*, *) prompt
 
@@ -967,6 +1068,7 @@ program qwen3gpu
   if (prof_on .and. prof_batch > 0) write(0, '(A,F8.1,A)') '[量測：整批讀 prompt 的 GPU 工作 ', prof_batch*1d3, ' ms]'
   if (kprof_on) call kprof_report()
   write(0, '(A,I0,A,F7.1,A)') '[讀 prompt ', n_prompt, ' 個 token：', real(n_prompt)/(real(clk2-clk1)/clk_rate), ' token/秒]'
+  clk0=clk1
   if (len_trim(logit_file) > 0) then
      open(newunit=lu, file=trim(logit_file), access='stream', form='unformatted', status='replace')
      write(lu) logits; close(lu)
@@ -1011,7 +1113,10 @@ program qwen3gpu
      if (c_associated(cur)) call finish_step(cur)
   end if
   if (nopipe .or. unfused) call system_clock(clk1)
+  write(0,*) 'elapsed',real(clk1-clk0,8)/clk_rate,'decode',real(clk1-clk2,8)/clk_rate
   if (prof_on .and. prof_n > 0) write(0, '(A,F7.2,A,F7.2,A,F7.2,A)') '[量測：每個字 總共 ', prof_wall/prof_n*1d3, &
        ' ms，其中 CPU 排工作 ', prof_enc/max(n_enc, 1)*1d3, ' ms，GPU 實際工作 ', prof_gpu/prof_n*1d3, ' ms]'
   write(0, '(A,I0,A,F7.1,A)') '[生成 ', n_gen, ' 個 token：', real(n_gen)/(real(clk1-clk2)/clk_rate), ' token/秒]'
+contains
+  include "hybrid.inc"
 end program

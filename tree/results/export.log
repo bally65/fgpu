@@ -1,0 +1,12 @@
+
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+Running MIL frontend_milinternal pipeline: 0 passes [00:00, ? passes/s]
+
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]
+Running MIL default pipeline: 100%|██████████| 95/95 [00:00<00:00, 1752.96 passes/s]
+
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]
+Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 31754.98 passes/s]
+ios18.conv MLNeuralEngineComputeDevice
+relative L2 0.00025281572 top2 identical rows 16
+tree/branches.mlmodelc/coremldata.bin

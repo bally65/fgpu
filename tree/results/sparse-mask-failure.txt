@@ -1,0 +1,13 @@
+mx.metal.device_info is deprecated and will be removed in a future version. Use mx.device_info instead.
+1 0 root 0.0 side 0.0 bad_layers []
+1 19 root 0.0 side 0.4375 bad_layers [(3, 0.0625), (4, 0.25), (5, 0.125)]
+1 37 root 0.0 side 0.46875 bad_layers [(3, 0.03125), (4, 0.25), (5, 0.09375)]
+1 46 root 0.0 side 0.0 bad_layers []
+2 0 root 0.0 side 0.0 bad_layers []
+2 19 root 0.0 side 0.4375 bad_layers [(3, 0.0625), (4, 0.25), (5, 0.125)]
+2 37 root 0.0 side 0.5625 bad_layers [(17, 0.09375), (18, 0.09375), (19, 0.1171875)]
+2 46 root 0.0 side 0.0 bad_layers []
+3 0 root 0.0 side 0.0 bad_layers []
+3 19 root 0.0 side 0.5546875 bad_layers [(4, 0.125), (5, 0.25), (6, 0.125)]
+3 37 root 0.0 side 0.53515625 bad_layers [(1, 0.125), (2, 0.125), (3, 0.09375)]
+3 46 root 0.0 side 0.0 bad_layers []

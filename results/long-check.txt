@@ -1,0 +1,3 @@
+MATCH 16
+本學期筆記重點在於各科實驗主題的學習與
+{'steps': 8, 'hits': 7, 'proposed': 15} 3.7159082836163146 tok/s including prefill

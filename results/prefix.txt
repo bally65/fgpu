@@ -1,0 +1,7 @@
+mx.metal.device_info is deprecated and will be removed in a future version. Use mx.device_info instead.
+split 1 mismatch [] max 0.0 at73 [28.0, 27.75]
+split 3 mismatch [] max 0.0 at73 [28.0, 27.75]
+split 5 mismatch [] max 0.0 at73 [28.0, 27.75]
+full 1 mismatch [(50, 102909, 105179), (73, 118341, 117518)] max 0.875 at73 [27.75, 28.0]
+full 3 mismatch [(50, 102909, 105179), (73, 118341, 117518)] max 0.875 at73 [27.75, 28.0]
+full 5 mismatch [(50, 102909, 105179), (73, 118341, 117518)] max 0.875 at73 [27.75, 28.0]

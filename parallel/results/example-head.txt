@@ -1,0 +1,2 @@
+{"tokens": 32, "prompt": 21, "seconds": 1.1163553340011276, "tps": 28.6647082925728, "mode": "split", "k": 2, "sha256": "aca03ceb955da35a4c61354f45acce7e00ed84e5ea4454a4adbb71de537271f5", "steps": 20, "hits": 11, "proposed": 38, "first_diff": null, "base_tps": 24.699617435348785}
+海邊白天常吹**海風**，主要是因為**陸地和海水的比熱容不同**，導致白天陸地比海水**升

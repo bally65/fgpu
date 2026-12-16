@@ -1,0 +1,42 @@
+#!/bin/zsh
+# Local Qwen3 4-bit launcher. No weight downloads.
+set -eu
+cd ${0:A:h}
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export TRANSFORMERS_VERBOSITY=error
+if [[ -n ${PY:-} ]]; then
+  py=$PY
+elif [[ -x .venv/bin/python ]]; then
+  py=.venv/bin/python
+else
+  py=python3
+fi
+pick_model() {
+  local candidates=(${HF_HOME:-$HOME/.cache/huggingface}/hub/models--mlx-community--Qwen3-${1}B-4bit/snapshots/*/model.safetensors(N))
+  (( ${#candidates} == 1 )) || { echo "Set TARGET and DRAFT to local Qwen3 model directories." >&2; return 1; }
+  print -r -- ${candidates[1]:h}
+}
+if [[ $# -lt 2 ]]; then
+  echo 'Usage: ./run_m5 mlx|fgpu|dual|lookup|ane "prompt" [token_limit] [draft_length] [--check]'
+  exit 1
+fi
+target=${TARGET:-$(pick_model 8)}
+if [[ $1 == lookup ]]; then draft=$target; else draft=${DRAFT:-$(pick_model 0.6)}; fi
+mode=$1
+if [[ $mode == ane ]]; then
+  export FG_COREML=$PWD/../ane/tanh.mlmodelc
+  mode=dual
+fi
+if [[ ${5:-} != --check ]]; then
+  case $mode in
+    dual) exec ./dual "$target" "$draft" "${3:-96}" "${4:-2}" "$2";;
+    lookup) exec ./qwen3gpu "$target" "${3:-96}" --lookup "$2";;
+  esac
+fi
+args=("$target" "$draft" "$2" -n "${3:-96}" -k "${4:-2}")
+if [[ ${5:-} == --check ]]; then args+=(--check); fi
+case $mode in
+  mlx|fgpu) exec "$py" hybrid.py "${args[@]}" --backend "$1" ;;
+  dual|lookup) exec "$py" native_chat.py "${args[@]}" --mode "$mode" ;;
+  *) echo "Unknown mode" >&2; exit 1 ;;
+esac
