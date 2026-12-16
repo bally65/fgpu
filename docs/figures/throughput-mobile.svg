@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="568" viewBox="0 0 520 568" role="img">
+<title>Throughput</title>
+<rect width="520" height="568" rx="20" fill="#0b1426"/>
+<text x="24" y="42" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="23" font-weight="650" text-anchor="start" letter-spacing="0">Median tok/s</text>
+<circle cx="248" cy="35" r="7" fill="#a9b7ff"/>
+<text x="263" y="42" fill="#a9b7ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">MLX</text>
+<rect x="323" y="28" width="14" height="14" rx="2" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="347" y="42" fill="#5ce7c3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">Adaptive tree</text>
+<path d="M24 61H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="87" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Science · ZH</text>
+<text x="496" y="87" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.49×</text>
+<rect x="24" y="100" width="249.9" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="285.9" y="113" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">24.99</text>
+<rect x="24" y="123" width="372.1" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="408.1" y="136" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">37.21</text>
+<path d="M24 142H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="168" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Email · ZH</text>
+<text x="496" y="168" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.29×</text>
+<rect x="24" y="181" width="248.3" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="284.3" y="194" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">24.83</text>
+<rect x="24" y="204" width="319.7" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="355.7" y="217" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">31.97</text>
+<path d="M24 223H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="249" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Fiction · ZH</text>
+<text x="496" y="249" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.24×</text>
+<rect x="24" y="262" width="232.5" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="268.5" y="275" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">23.25</text>
+<rect x="24" y="285" width="287.4" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="323.4" y="298" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">28.74</text>
+<path d="M24 304H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="330" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Advice · EN</text>
+<text x="496" y="330" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.32×</text>
+<rect x="24" y="343" width="236.8" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="272.8" y="356" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">23.68</text>
+<rect x="24" y="366" width="312.3" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="348.3" y="379" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">31.23</text>
+<path d="M24 385H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="411" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Explanation · EN</text>
+<text x="496" y="411" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.38×</text>
+<rect x="24" y="424" width="249.0" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="285.0" y="437" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">24.90</text>
+<rect x="24" y="447" width="344.0" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="380.0" y="460" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">34.40</text>
+<path d="M24 466H496" fill="none" stroke="#2d3c54" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="492" fill="#f4f8ff" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang TC', sans-serif" font-size="22" font-weight="500" text-anchor="start" letter-spacing="0">Trade-offs · EN</text>
+<text x="496" y="492" fill="#f4f8ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="600" text-anchor="end" letter-spacing="0">1.44×</text>
+<rect x="24" y="505" width="243.0" height="12" rx="3" fill="#a9b7ff" stroke="none" stroke-width="1"/>
+<text x="279.0" y="518" fill="#a9b7ff" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">24.30</text>
+<rect x="24" y="528" width="350.5" height="12" rx="3" fill="#5ce7c3" stroke="none" stroke-width="1"/>
+<text x="386.5" y="541" fill="#5ce7c3" font-family="ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" text-anchor="start" letter-spacing="0">35.05</text>
+</svg>
